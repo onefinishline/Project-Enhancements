@@ -402,8 +402,13 @@ app.use((err, _req, res, _next) => {
 // Create any missing tables, then start taking requests.
 // Listens only on this machine by default: in production nginx is the one public entry point (HTTPS),
 // so nobody can reach the app directly over plain HTTP. Set HOST=0.0.0.0 only if you really need that.
+// By default it also listens on the IPv6 loopback (::1): on Windows "localhost" often means ::1, and tools that
+// forward "localhost:3100" (VS Code port forwarding / dev tunnels) would otherwise get no answer.
 const HOST = process.env.HOST || '127.0.0.1';
 db.init().then(() => app.listen(PORT, HOST, () => {
+  if (!process.env.HOST) {
+    app.listen(PORT, '::1').on('error', (err) => console.warn(`[SERVER] Not listening on [::1]:${PORT}: ${err.message}`));
+  }
   console.log(`[SERVER] Project Enhancements on http://${HOST}:${PORT}`);
   if (process.env.NODE_ENV === 'production' && !process.env.APP_URL) {
     console.error('[SERVER] APP_URL is not set: emailed sign-up and reset links will point at localhost.');
