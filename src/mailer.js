@@ -18,16 +18,17 @@ function getTransport() {
 const isConfigured = () => !!process.env.SMTP_HOST;
 const canSend = () => isConfigured() || process.env.NODE_ENV !== 'production';
 
-async function sendMail({ to, subject, text }) {
+async function sendMail({ to, subject, text, replyTo }) {
   const t = getTransport();
   if (!t) {
     if (process.env.NODE_ENV === 'production') throw new Error('SMTP is not configured');
-    console.log(`[MAIL] (SMTP not configured; printing instead)\nTo: ${to}\nSubject: ${subject}\n\n${text}\n[MAIL] ----`);
+    console.log(`[MAIL] (SMTP not configured; printing instead)\nTo: ${to}${replyTo ? `\nReply-To: ${replyTo}` : ''}\nSubject: ${subject}\n\n${text}\n[MAIL] ----`);
     return;
   }
   await t.sendMail({
     from: process.env.MAIL_FROM || process.env.SMTP_USER,
     to,
+    replyTo: replyTo || undefined,
     subject,
     text,
   });
