@@ -253,8 +253,8 @@ function RequestForm({ projectId, user, onDone }) {
         <input value={form.timeframe} onChange={set('timeframe')} maxLength={500}
           placeholder="e.g. Saturdays in March, about 40 hours total" />
       </label>
-      <label>Contact email (visible only to staff)
-        <input type="email" value={form.contact_email} onChange={set('contact_email')} maxLength={254} />
+      <label>Contact email * (sent to the project's creator and verifier; on this site only staff can see it)
+        <input type="email" value={form.contact_email} onChange={set('contact_email')} required maxLength={254} />
       </label>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="btn btn-p" disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>

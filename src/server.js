@@ -11,6 +11,7 @@ const PORT = Number(process.env.PORT) || 3100;
 const SECURE_COOKIES = process.env.NODE_ENV === 'production';
 
 app.disable('x-powered-by');
+// Exactly one proxy (nginx) sits in front: visitor IPs (for rate limits) come from its X-Forwarded-For header.
 app.set('trust proxy', 1);
 app.use(express.json({ limit: '100kb' }));
 // Content-Security-Policy: the browser only runs this site's own script files (never inline or injected code),
@@ -368,6 +369,7 @@ app.post('/api/projects/:id/requests', submitLimiter, handle('REQUESTS', async (
   const end = date(b, 'end_date', 'End date');
   const timeframe = text(b, 'timeframe', 'Timeframe', { max: 500 });
   const contact = email(b, 'contact_email', 'Contact email');
+  if (!contact) throw new InputError('Contact email is required.');
   if (!start && !end && !timeframe) throw new InputError('Give the event dates or describe the timeframe.');
   if (start && end && end < start) throw new InputError('End date must be on or after the start date.');
   const row = await db.one(`
@@ -375,7 +377,56 @@ app.post('/api/projects/:id/requests', submitLimiter, handle('REQUESTS', async (
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
     [id, organization, participants, start, end, timeframe, contact, req.user ? req.user.id : null]);
   res.status(201).json({ id: row.id });
+  // After answering: a mail problem never fails the request, which is already saved.
+  notifyProjectPeople(id, { organization, participants, start, end, timeframe, contact }, req.user)
+    .catch((err) => console.error('[MAIL] Could not send work-request email:', err.message));
 }));
+
+// Tells the project's creator and its verifier that someone asked to work on it, with that person's contact details.
+async function notifyProjectPeople(projectId, r, requester) {
+  const p = await db.one(`
+    SELECT p.name, p.submitter, p.submitter_email, c.name AS creator_name, c.email AS creator_email,
+           v.name AS verifier_name, v.email AS verifier_email
+    FROM projects p
+    LEFT JOIN users c ON c.id = p.created_by
+    LEFT JOIN users v ON v.id = p.verified_by
+    WHERE p.id = $1`, [projectId]);
+  if (!p) return;
+  // Creator: their account; projects with no linked account (e.g. imported ones) use the submitter email.
+  const recipients = new Map(); // lower-cased email -> name, so one person never gets two copies
+  const add = (em, name) => { if (em && !recipients.has(em.toLowerCase())) recipients.set(em.toLowerCase(), { em, name }); };
+  add(p.creator_email || p.submitter_email, p.creator_name || p.submitter);
+  add(p.verifier_email, p.verifier_name);
+  if (recipients.size === 0) {
+    console.warn(`[MAIL] Work request for project ${projectId}: no creator or verifier email to notify.`);
+    return;
+  }
+
+  const when = r.start || r.end
+    ? [r.start, r.end].filter(Boolean).join(' to ') + (r.timeframe ? ` (${r.timeframe})` : '')
+    : r.timeframe;
+  const lines = [
+    `Team or organization: ${r.organization}`,
+    `Participants:\n${r.participants.split('\n').map((l) => `  ${l}`).join('\n')}`,
+    `When: ${when}`,
+    `Contact email: ${r.contact}`,
+  ];
+  if (requester) lines.push(`Sent by signed-in user: ${requester.name} <${requester.email}>`);
+  else lines.push('Sent by: a visitor who was not signed in');
+  const replyTo = r.contact;
+
+  for (const { em, name } of recipients.values()) {
+    await mailer.sendMail({
+      to: em,
+      replyTo,
+      subject: `Request to work on "${p.name}"`,
+      text: `Hi ${name || 'there'},\n\nSomeone has asked to work on the project "${p.name}" on Project Enhancements.\n\n`
+        + `${lines.join('\n')}\n\n`
+        + 'You can reply to this email to contact them directly.\n'
+        + `See the project at ${APP_URL}/projects`,
+    });
+  }
+}
 
 app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found.' }));
 
@@ -399,8 +450,16 @@ app.use((err, _req, res, _next) => {
 });
 
 // Create any missing tables, then start taking requests.
-db.init().then(() => app.listen(PORT, () => {
-  console.log(`[SERVER] Project Enhancements on http://localhost:${PORT}`);
+// Listens only on this machine by default: in production nginx is the one public entry point (HTTPS),
+// so nobody can reach the app directly over plain HTTP. Set HOST=0.0.0.0 only if you really need that.
+// By default it also listens on the IPv6 loopback (::1): on Windows "localhost" often means ::1, and tools that
+// forward "localhost:3100" (VS Code port forwarding / dev tunnels) would otherwise get no answer.
+const HOST = process.env.HOST || '127.0.0.1';
+db.init().then(() => app.listen(PORT, HOST, () => {
+  if (!process.env.HOST) {
+    app.listen(PORT, '::1').on('error', (err) => console.warn(`[SERVER] Not listening on [::1]:${PORT}: ${err.message}`));
+  }
+  console.log(`[SERVER] Project Enhancements on http://${HOST}:${PORT}`);
   if (process.env.NODE_ENV === 'production' && !process.env.APP_URL) {
     console.error('[SERVER] APP_URL is not set: emailed sign-up and reset links will point at localhost.');
   }
