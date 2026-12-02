@@ -10,6 +10,7 @@
     "dev:client": "npm --prefix client run dev",
     "build": "npm --prefix client install && npm --prefix client run build",
     "make-staff": "node --env-file-if-exists=.env scripts/make-staff.js",
+    "set-password": "node --env-file-if-exists=.env scripts/set-password.js",
     "import-sqlite": "node --env-file-if-exists=.env scripts/import-sqlite.js"
   },
   "engines": {
